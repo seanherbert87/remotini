@@ -22,7 +22,7 @@ On Wayland, apps can't place windows or span one window across monitors. Remotin
 ## Requirements
 
 - Rust 1.95 or later.
-- GTK 4.24 or later and libadwaita 1.10 or later.
+- GTK 4.22 or later and libadwaita 1.9 or later.
 - The ALSA and PipeWire libraries. A running PipeWire is needed only for the microphone and camera.
 - A system keyring with the Secret Service API (KWallet, GNOME Keyring), to save passwords.
 - For H.264: OpenH264 2.5.1 or later at run time. Without it, the other codecs still work, at more bandwidth and CPU.
@@ -33,6 +33,15 @@ Build dependencies on Fedora:
 sudo dnf install gcc clang-devel gtk4-devel libadwaita-devel alsa-lib-devel pipewire-devel
 sudo dnf install openh264   # from Fedora's Cisco OpenH264 repository, enabled by default
 ```
+
+On Ubuntu 26.04 and distributions based on it, such as Pop!_OS 26.04:
+
+```sh
+sudo apt install build-essential pkg-config clang libclang-dev libgtk-4-dev libadwaita-1-dev libasound2-dev libpipewire-0.3-dev
+sudo apt install libopenh264-8 fuse3   # run time: H.264, and pasting files from the remote computer
+```
+
+Ubuntu 26.04's own `rustc` is older than 1.95; install Rust with [rustup](https://rustup.rs) instead.
 
 ## Build
 
