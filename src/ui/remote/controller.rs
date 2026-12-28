@@ -28,6 +28,8 @@ const RECONNECTED_TOAST_SECONDS: u32 = 3;
 const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// A pending frame not taken for this long means no window is being drawn (see `watch_for_stall`).
 const HIDDEN_AFTER: Duration = Duration::from_secs(1);
+/// How long the compositor gets to settle a new window before its monitor is checked.
+const PLACEMENT_SETTLE: Duration = Duration::from_millis(500);
 
 /// How a session's windows closed, for whoever opened them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,12 +99,15 @@ pub fn open(
     }
 
     let tick_armed = windows.iter().map(|_| Cell::new(false)).collect();
+    let placement = windows.iter().map(|_| Placement::default()).collect();
     let controller = Rc::new(Controller {
         windows,
         monitors: plan.windows.clone(),
         texture,
         handle,
         multi,
+        places_windows: multi && plan.fullscreen,
+        placement,
         shortcut_mode: Cell::new(shortcuts),
         capture,
         login_screen,
@@ -130,7 +135,14 @@ pub fn open(
     controller.sync_capture();
     // Window 0 last, so the primary window ends up on top and focused.
     for window in controller.windows.iter().rev() {
-        window.window.present();
+        if controller.places_windows {
+            // Not `present`: it also activates the window, and COSMIC opens a window activated
+            // before its first frame on the active monitor, not the one it asked for.
+            // `follow_placement` activates the primary window once it is on screen.
+            window.window.set_visible(true);
+        } else {
+            window.window.present();
+        }
     }
     glib::spawn_future_local(Rc::clone(&controller).run_events(events));
     Ok(())
@@ -147,6 +159,26 @@ enum Phase {
     Reconnecting,
 }
 
+/// How far a window has come in opening on its own monitor; see `Controller::follow_placement`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum PlacementState {
+    /// Not on screen yet.
+    #[default]
+    Opening,
+    /// On screen; its monitor is checked once the compositor has settled.
+    Checking,
+    /// On the wrong monitor and leaving full screen, to go full screen again on the right one.
+    Moving,
+    /// Checked, and moved if needed. Never moved again: not every compositor lets a window choose.
+    Done,
+}
+
+#[derive(Debug, Default)]
+struct Placement {
+    state: Cell<PlacementState>,
+    check: Timer,
+}
+
 struct Controller {
     windows: Vec<MonitorWindow>,
     /// Per window, the local monitor it goes fullscreen on ([`SessionPlan::windows`]).
@@ -155,6 +187,10 @@ struct Controller {
     handle: SessionHandle,
     /// More than one window: the layout is sent as monitors instead of a plain resize.
     multi: bool,
+    /// The session opens several windows full screen, each on its own monitor.
+    places_windows: bool,
+    /// Per window, for `places_windows`.
+    placement: Vec<Placement>,
     /// Where system shortcuts go for the whole session; starts as the connect form's choice and is
     /// replaced by Remote or Local when the user clicks the header bar toggle.
     shortcut_mode: Cell<ShortcutMode>,
@@ -213,6 +249,7 @@ impl Controller {
                 #[weak(rename_to = controller)]
                 self,
                 move |_| {
+                    controller.finish_move(index);
                     controller.windows[index].apply_fullscreen_state();
                     controller.sync_shortcuts();
                     controller.update_layout();
@@ -239,6 +276,13 @@ impl Controller {
                     let Some(toplevel) = window.surface().and_downcast::<gdk::Toplevel>() else {
                         return;
                     };
+                    if controller.places_windows {
+                        toplevel.connect_enter_monitor(glib::clone!(
+                            #[weak]
+                            controller,
+                            move |_, _| controller.follow_placement(index)
+                        ));
+                    }
                     toplevel.connect_state_notify(glib::clone!(
                         #[weak]
                         controller,
@@ -261,6 +305,66 @@ impl Controller {
             handle.send(SessionCommand::NetworkChanged { available });
         });
         *self.network_handler.borrow_mut() = Some(id);
+    }
+
+    /// A window appeared on a monitor. The first time, activates the primary window, and checks a
+    /// moment later that the window is where it belongs.
+    fn follow_placement(self: &Rc<Self>, index: usize) {
+        let placement = &self.placement[index];
+        if placement.state.get() != PlacementState::Opening {
+            return;
+        }
+        placement.state.set(PlacementState::Checking);
+        if index == 0 {
+            self.windows[0].window.present();
+        }
+        let weak = Rc::downgrade(self);
+        placement.check.start_once(PLACEMENT_SETTLE, move || {
+            if let Some(controller) = weak.upgrade() {
+                controller.check_placement(index);
+            }
+        });
+    }
+
+    /// Moves a window that opened on another monitor than its own. Compositors honour the monitor
+    /// of a window that is already open more reliably than that of one just opening, but COSMIC
+    /// ignores the request while the window is full screen, so it leaves full screen first;
+    /// `finish_move` does the rest.
+    fn check_placement(&self, index: usize) {
+        let window = &self.windows[index];
+        let state = &self.placement[index].state;
+        state.set(PlacementState::Done);
+        let Some(wanted) = self.monitors[index].as_ref().filter(|m| m.is_valid()) else {
+            return;
+        };
+        let Some(actual) = window.view.current_monitor() else {
+            return;
+        };
+        if self.finished.get() || !window.window.is_fullscreen() || actual == *wanted {
+            return;
+        }
+        tracing::info!(
+            window = index,
+            wanted = wanted.connector().as_deref().unwrap_or("?"),
+            actual = actual.connector().as_deref().unwrap_or("?"),
+            "the window opened on another monitor; moving it"
+        );
+        state.set(PlacementState::Moving);
+        window.window.unfullscreen();
+    }
+
+    /// The second half of `check_placement`: the window has left full screen.
+    fn finish_move(&self, index: usize) {
+        let state = &self.placement[index].state;
+        let window = &self.windows[index].window;
+        if state.get() != PlacementState::Moving || window.is_fullscreen() {
+            return;
+        }
+        state.set(PlacementState::Done);
+        match self.monitors[index].as_ref().filter(|m| m.is_valid()) {
+            Some(monitor) => window.fullscreen_on_monitor(monitor),
+            None => window.fullscreen(),
+        }
     }
 
     /// Restores the session's windows together. Once every window was suspended (minimized
