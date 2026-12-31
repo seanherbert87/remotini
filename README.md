@@ -51,6 +51,8 @@ cargo build --release
 
 The binary is `target/release/remotini`.
 
+To start it from the app launcher, turn on **Show in app launcher** in the connections page's menu. Right-clicking its icon there offers the first ten saved connections, on desktops that show such actions. The entry starts the binary that was last run, so run it from where you mean to keep it. Turning the option off removes the entry (`io.github.dpedigo.Remotini.desktop` in `~/.local/share/applications`) and its icon.
+
 ## Usage
 
 ```

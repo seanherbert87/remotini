@@ -1,5 +1,6 @@
 mod capture;
 mod cli;
+mod launcher;
 mod profiles;
 mod session;
 mod storage;
