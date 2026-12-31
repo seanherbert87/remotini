@@ -37,12 +37,7 @@ const ACCEPT_RETRY: Duration = Duration::from_millis(500);
 /// No program file (replaced while running) or data directory, the file could not be written, or
 /// `xdg-mime` failed or is missing.
 pub fn register() -> anyhow::Result<()> {
-    let exe = std::env::current_exe().context("Finding Remotini's own program file")?;
-    // A rebuild or upgrade replaced the running binary: registering it would leave a dead handler.
-    anyhow::ensure!(
-        exe.exists() && !exe.to_string_lossy().ends_with(" (deleted)"),
-        "Remotini's program file was replaced while it runs"
-    );
+    let exe = crate::launcher::program_file()?;
     let dir = crate::storage::data_home()
         .context("Neither XDG_DATA_HOME nor HOME is set")?
         .join("applications");
@@ -196,27 +191,8 @@ fn desktop_entry(exe: &Path) -> anyhow::Result<String> {
          MimeType={SCHEME};\n\
          NoDisplay=true\n\
          Terminal=false\n",
-        exec_argument(exe)?
+        crate::launcher::exec_path(exe)?
     ))
-}
-
-/// `path` as one argument of a desktop file's `Exec` key: quoted, with the quoting rule's escapes,
-/// then the string escape of the key's value, then `%` doubled (Desktop Entry Specification,
-/// "The Exec key").
-fn exec_argument(path: &Path) -> anyhow::Result<String> {
-    let path = path
-        .to_str()
-        .filter(|path| !path.contains(['\n', '\r']))
-        .context("Remotini's program file has a name a desktop file can't hold")?;
-    let mut quoted = String::from("\"");
-    for c in path.chars() {
-        if matches!(c, '"' | '`' | '$' | '\\') {
-            quoted.push('\\');
-        }
-        quoted.push(c);
-    }
-    quoted.push('"');
-    Ok(quoted.replace('\\', "\\\\").replace('%', "%%"))
 }
 
 #[cfg(test)]
@@ -240,21 +216,6 @@ mod tests {
         for state in ["../x", "a/b", "", "a b", &"a".repeat(65)] {
             assert!(socket_path(Path::new("/run"), state).is_err(), "{state:?}");
         }
-    }
-
-    #[test]
-    fn the_exec_line_quotes_the_program() {
-        assert_eq!(
-            exec_argument(Path::new("/opt/my apps/remotini")).unwrap(),
-            r#""/opt/my apps/remotini""#
-        );
-        // `$` gets the quoting rule's backslash, which the string escape doubles; `%` is doubled.
-        assert_eq!(
-            exec_argument(Path::new("/x/$y%z")).unwrap(),
-            r#""/x/\\$y%%z""#
-        );
-        assert_eq!(exec_argument(Path::new(r"/x\y")).unwrap(), r#""/x\\\\y""#);
-        assert!(exec_argument(Path::new("/x\ny")).is_err());
     }
 
     #[tokio::test]

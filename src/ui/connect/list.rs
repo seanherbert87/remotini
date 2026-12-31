@@ -7,6 +7,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use super::{ConnectWindow, LIST_TAG};
+use crate::launcher::Launcher;
 use crate::profiles::{ProfileStore, Saved};
 use crate::ui::widgets::activatable_row;
 
@@ -32,6 +33,7 @@ pub(super) fn connections_page() -> (
         .build();
     let menu = gio::Menu::new();
     menu.append(Some("Import"), Some("win.import"));
+    menu.append(Some("Show in app launcher"), Some("win.show-in-launcher"));
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
         .tooltip_text("Main menu")
@@ -137,6 +139,12 @@ impl ConnectWindow {
             .as_ref()
             .map(ProfileStore::list)
             .unwrap_or_default();
+        if let Some(launcher) = &self.launcher
+            && let Err(error) = launcher.refresh(&saved)
+        {
+            // The entry still works, only with the connections it had.
+            tracing::warn!(error = %format!("{error:#}"), "updating the app launcher entry failed");
+        }
         self.list
             .stack
             .set_visible_child_name(if saved.is_empty() { "empty" } else { "list" });
@@ -160,6 +168,43 @@ impl ConnectWindow {
             self.list.group.add(&row);
             rows.push(row);
         }
+    }
+
+    /// `win.show-in-launcher`: a check item in the main menu that adds or removes the entry in the
+    /// app launcher.
+    pub(super) fn install_launcher_action(self: &Rc<Self>) {
+        let installed = self.launcher.as_ref().is_some_and(Launcher::is_installed);
+        let action =
+            gio::SimpleAction::new_stateful("show-in-launcher", None, &installed.to_variant());
+        action.set_enabled(self.launcher.is_some());
+        action.connect_activate(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |action, _| {
+                let Some(launcher) = &this.launcher else {
+                    return;
+                };
+                let (result, done) = if launcher.is_installed() {
+                    (launcher.remove(), "Removed from the app launcher")
+                } else {
+                    let saved = this
+                        .store
+                        .as_ref()
+                        .map(ProfileStore::list)
+                        .unwrap_or_default();
+                    (launcher.install(&saved), "Added to the app launcher")
+                };
+                match result {
+                    Ok(()) => this.toast(done),
+                    Err(error) => {
+                        tracing::warn!(error = %format!("{error:#}"), "changing the app launcher failed");
+                        this.toast(&format!("Could not change the app launcher: {error:#}"));
+                    }
+                }
+                action.set_state(&launcher.is_installed().to_variant());
+            }
+        ));
+        self.window.add_action(&action);
     }
 
     /// Connects with a saved connection, straight from the list.

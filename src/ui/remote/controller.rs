@@ -40,19 +40,26 @@ pub enum Closed {
     CredentialsRejected,
 }
 
+/// What a session does on this computer; the engine doesn't need to know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalOptions {
+    /// The initial [`ShortcutMode`]; the header bar toggle can change it during the session.
+    pub shortcuts: ShortcutMode,
+    /// Keep the local screen from dimming or locking while connected.
+    pub keep_awake: bool,
+}
+
 /// Opens the session windows and starts connecting. `on_connected` runs when the first connection
 /// is established (with NLA, the server has accepted the credentials by then),
 /// `on_sign_in_kept`, if given, with each refresh token of a kept Entra sign-in
 /// ([`SessionEvent::EntraSignInKept`]), and `on_closed` once the windows are gone.
-///
-/// `shortcuts` is the initial [`ShortcutMode`]; the header bar toggle can change it during the session.
 ///
 /// Fails, without creating a window, if the session thread cannot be started.
 pub fn open(
     app: &adw::Application,
     params: ConnectParams,
     plan: &SessionPlan,
-    shortcuts: ShortcutMode,
+    options: LocalOptions,
     on_connected: impl FnOnce() + 'static,
     on_sign_in_kept: Option<Box<dyn Fn(Password)>>,
     on_closed: impl Fn(Closed) + 'static,
@@ -108,7 +115,7 @@ pub fn open(
         multi,
         places_windows: multi && plan.fullscreen,
         placement,
-        shortcut_mode: Cell::new(shortcuts),
+        shortcut_mode: Cell::new(options.shortcuts),
         capture,
         login_screen,
         phase: Cell::new(Phase::Connecting),
@@ -128,6 +135,8 @@ pub fn open(
         tick_armed,
         all_suspended: Cell::new(false),
         network_handler: RefCell::new(None),
+        keep_awake: options.keep_awake,
+        idle_inhibitors: RefCell::new(Vec::new()),
     });
     controller.install_handlers();
     controller.watch_network();
@@ -225,6 +234,10 @@ struct Controller {
     all_suspended: Cell<bool>,
     /// The `network-changed` handler on the default network monitor, removed in `finish`.
     network_handler: RefCell<Option<glib::SignalHandlerId>>,
+    /// The connection's "Keep this screen awake" setting.
+    keep_awake: bool,
+    /// While the screen is kept awake: GTK's cookie for each window; see `set_awake`.
+    idle_inhibitors: RefCell<Vec<u32>>,
 }
 
 impl Controller {
@@ -305,6 +318,38 @@ impl Controller {
             handle.send(SessionCommand::NetworkChanged { available });
         });
         *self.network_handler.borrow_mut() = Some(id);
+    }
+
+    /// Starts or stops keeping the local screen awake, if the connection asks for it. Every window
+    /// inhibits on its own: compositors ignore a window that isn't visible, so the screen can still
+    /// lock once all of them are hidden.
+    fn set_awake(&self, awake: bool) {
+        let Some(app) = self.primary().and_then(|w| w.window.application()) else {
+            return;
+        };
+        for cookie in self.idle_inhibitors.take() {
+            app.uninhibit(cookie);
+        }
+        if !awake || !self.keep_awake {
+            return;
+        }
+        let cookies: Vec<u32> = self
+            .windows
+            .iter()
+            .map(|window| {
+                app.inhibit(
+                    Some(&window.window),
+                    gtk::ApplicationInhibitFlags::IDLE,
+                    Some("Connected to a remote computer"),
+                )
+            })
+            // 0: the desktop offers no way to do it.
+            .filter(|&cookie| cookie != 0)
+            .collect();
+        if cookies.len() < self.windows.len() {
+            tracing::warn!("this desktop can't keep the screen awake");
+        }
+        *self.idle_inhibitors.borrow_mut() = cookies;
     }
 
     /// A window appeared on a monitor. The first time, activates the primary window, and checks a
@@ -814,6 +859,7 @@ impl Controller {
                 if let Some(on_connected) = on_connected {
                     on_connected();
                 }
+                self.set_awake(true);
                 self.last_resize.set(None);
                 self.update_layout();
                 if reconnected && let Some(primary) = self.primary() {
@@ -860,6 +906,7 @@ impl Controller {
             }
             SessionEvent::Reconnecting { status, reason } => {
                 self.phase.set(Phase::Reconnecting);
+                self.set_awake(false);
                 self.dismiss_connecting_toast();
                 // The engine drops input anyway; detaching also stops stuck-key and lock syncs.
                 self.detach_views();
@@ -957,6 +1004,8 @@ impl Controller {
     }
 
     async fn on_ended(&self, end: &SessionEnd) {
+        // Before anything is shown: a message left open must not keep the screen on.
+        self.set_awake(false);
         // The session is gone, so an open question is moot.
         if let Some(dialog) = self.certificate_dialog.take() {
             dialog.force_close();
@@ -1007,6 +1056,7 @@ impl Controller {
         }
         self.dismiss_connecting_toast();
         self.detach_views();
+        self.set_awake(false);
         if let Some(id) = self.network_handler.take() {
             gio::NetworkMonitor::default().disconnect(id);
         }

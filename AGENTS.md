@@ -22,7 +22,7 @@ ui/remote/controller.rs ◄── SessionEvent (async_channel) ── session th
         └── takes frames from SharedFrame ◄─── writes pixels ──┘
 ```
 
-- **Engine and UI are split.** `session/`, `profiles/`, `capture/`, `cli.rs`, `storage.rs` and `sync.rs` don't use GTK. The contract between engine and UI is `session/mod.rs`: `ConnectParams` in, `SessionCommand` in, `SessionEvent` out.
+- **Engine and UI are split.** `session/`, `profiles/`, `capture/`, `cli.rs`, `launcher.rs`, `storage.rs` and `sync.rs` don't use GTK. The contract between engine and UI is `session/mod.rs`: `ConnectParams` in, `SessionCommand` in, `SessionEvent` out.
 - **Each session runs on its own thread** with a single-threaded tokio runtime. `session/mod.rs` loops connect → connected → reconnect; `session/connected/` is the `select!` loop of a live connection, with input, Suppress Output, resizing, reactivation, capture and the UDP tunnel in their own files. The UI runs on the GTK main loop and receives events with `glib::spawn_future_local`.
 - **Pixels go through `SharedFrame`** (`session/graphics/framebuffer.rs`), never through messages. The session copies damage from the decoded image straight into the buffer the UI takes next and sends `FrameReady`; the controller takes the frame on the next frame-clock tick of a session window, without copying, so one texture is built per displayed frame.
 - **Other threads reach the session loop through queues:** PipeWire callbacks (microphone, camera) through `session/devices/uplink.rs`, the clipboard through its own unbounded queue (`session/clipboard/mod.rs`; the command channel drops commands while connecting). The session loop never blocks on a device; opening and closing streams runs on worker threads (`session/devices/mod.rs`). Shared folders do their file I/O on one worker thread per folder and wake the loop to send the answers (`session/drives.rs`).
@@ -65,6 +65,7 @@ Low CPU and latency are a feature. Changes on the frame path keep to these rules
 | Session window chrome | `ui/remote/window.rs`, `header.rs`, `reconnect.rs` (overlay), `dialogs.rs` |
 | Connect window | `ui/connect/`: `list.rs`, `form.rs`, `folders.rs` (shared folders), `signin.rs` (password prompt, keyring), `import_export.rs` |
 | Keyring | `profiles/secrets.rs` (`oo7`) |
+| App launcher entry, icon, desktop file quoting | `launcher.rs`, `data/`; the menu item in `ui/connect/list.rs` |
 | Styles, shared widget builders | `ui/style.css`, `ui/widgets.rs` |
 
 ## Rules

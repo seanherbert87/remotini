@@ -22,6 +22,7 @@ use self::form::{
 };
 use self::list::{ConnectionList, connections_page};
 use crate::cli::{LaunchOptions, Target};
+use crate::launcher::Launcher;
 use crate::profiles::secrets::Secret;
 use crate::profiles::{ProfileStore, Saved};
 use crate::session::Password;
@@ -103,6 +104,8 @@ struct ConnectWindow {
     nav: adw::NavigationView,
     /// Where saved connections live; `None` without a home directory (nothing can be saved).
     store: Option<ProfileStore>,
+    /// The entry in the app launcher; `None` without a home directory.
+    launcher: Option<Launcher>,
     list: ConnectionList,
     form_page: adw::NavigationPage,
     /// What the form is for; decides between its Save and Connect buttons.
@@ -228,6 +231,7 @@ impl ConnectWindow {
             overlay,
             nav,
             store: ProfileStore::open_default(),
+            launcher: Launcher::open_default(),
             list,
             form_page,
             mode: Cell::new(FormMode::Edit),
@@ -247,6 +251,7 @@ impl ConnectWindow {
         this.connect_profile_signals(&back_button, &add_buttons, &once_buttons);
         this.track_changes();
         this.install_connection_actions();
+        this.install_launcher_action();
         this
     }
 

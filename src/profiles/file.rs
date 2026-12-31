@@ -43,6 +43,7 @@ pub(super) struct ProfileFile {
     sign_in_saved: bool,
     reconnect: ReconnectFile,
     prevent_lock: bool,
+    keep_awake: bool,
     /// Only with `visual_effects = "custom"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     effects: Option<EffectsFile>,
@@ -76,6 +77,7 @@ impl From<&Profile> for ProfileFile {
             shortcuts,
             reconnect,
             prevent_lock,
+            keep_awake,
             shared_folders,
             password_saved,
             stay_signed_in,
@@ -115,6 +117,7 @@ impl From<&Profile> for ProfileFile {
             sign_in_saved: *sign_in_saved,
             reconnect: (*reconnect).into(),
             prevent_lock: *prevent_lock,
+            keep_awake: *keep_awake,
             effects,
             shared_folders: shared_folders.iter().map(SharedFolderFile::from).collect(),
         }
@@ -145,6 +148,7 @@ impl From<ProfileFile> for Profile {
             sign_in_saved,
             reconnect,
             prevent_lock,
+            keep_awake,
             effects,
             shared_folders,
         } = file;
@@ -186,6 +190,7 @@ impl From<ProfileFile> for Profile {
             shortcuts,
             reconnect: reconnect.into(),
             prevent_lock,
+            keep_awake,
             shared_folders: shared_folders
                 .into_iter()
                 .filter_map(SharedFolderFile::into_folder)
@@ -378,6 +383,7 @@ password_saved = true
 stay_signed_in = false
 sign_in_saved = false
 prevent_lock = true
+keep_awake = true
 
 [reconnect]
 enabled = true
@@ -421,6 +427,7 @@ path = "/mnt/scans"
                 minutes: 7,
             },
             prevent_lock: true,
+            keep_awake: true,
             shared_folders: vec![
                 SharedFolder {
                     name: "Documents".into(),

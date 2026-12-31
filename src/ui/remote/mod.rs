@@ -14,5 +14,5 @@ mod texture;
 mod view;
 mod window;
 
-pub use controller::{Closed, open};
+pub use controller::{Closed, LocalOptions, open};
 pub use plan::{SessionPlan, local_monitors};
