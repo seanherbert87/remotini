@@ -12,7 +12,7 @@ use crate::profiles::secrets::{self, Secret};
 use crate::profiles::{Profile, Saved, SignIn, parse_endpoint};
 use crate::session::{Authentication, Password};
 use crate::ui::keyboard;
-use crate::ui::remote::{self, Closed, SessionPlan};
+use crate::ui::remote::{self, Closed, LocalOptions, SessionPlan};
 use crate::ui::widgets;
 
 const CONNECT: &str = "connect";
@@ -387,7 +387,10 @@ impl ConnectWindow {
             &self.app,
             params,
             &plan,
-            profile.shortcuts,
+            LocalOptions {
+                shortcuts: profile.shortcuts,
+                keep_awake: profile.keep_awake,
+            },
             on_connected,
             on_sign_in_kept,
             on_closed,

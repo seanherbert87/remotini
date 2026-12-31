@@ -135,6 +135,8 @@ pub struct Profile {
     pub reconnect: Reconnect,
     /// Keep the remote session from locking while the user is idle.
     pub prevent_lock: bool,
+    /// Keep the local screen from dimming or locking during the session.
+    pub keep_awake: bool,
     /// Local folders the remote computer sees as drives.
     pub shared_folders: Vec<SharedFolder>,
     /// A password for this connection is in the keyring, filed under the connection's id.
@@ -166,6 +168,7 @@ impl Default for Profile {
             shortcuts: ShortcutMode::default(),
             reconnect: Reconnect::default(),
             prevent_lock: false,
+            keep_awake: false,
             shared_folders: Vec::new(),
             password_saved: false,
             stay_signed_in: false,

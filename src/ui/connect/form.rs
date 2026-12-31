@@ -413,6 +413,7 @@ pub(super) struct AdvancedRows {
     pub(super) folders: Rc<FolderRows>,
     pub(super) shortcuts: ChoiceRow<ShortcutMode>,
     pub(super) prevent_lock: adw::SwitchRow,
+    pub(super) keep_awake: adw::SwitchRow,
     pub(super) reconnect: adw::SwitchRow,
     pub(super) minutes: adw::SpinRow,
 }
@@ -460,9 +461,16 @@ pub(super) fn advanced_page() -> (AdvancedRows, gtk::ScrolledWindow) {
         .title("Prevent screen lock")
         .subtitle("Keep the remote computer from locking or showing you as away while idle")
         .build();
-    let input_group = adw::PreferencesGroup::builder().title("Input").build();
+    let keep_awake = adw::SwitchRow::builder()
+        .title("Keep this screen awake")
+        .subtitle("Stop this computer from dimming or locking its screen while connected")
+        .build();
+    let input_group = adw::PreferencesGroup::builder()
+        .title("Input and screen lock")
+        .build();
     input_group.add(&shortcuts.row);
     input_group.add(&prevent_lock);
+    input_group.add(&keep_awake);
 
     let defaults = Reconnect::default();
     let reconnect = adw::SwitchRow::builder()
@@ -500,6 +508,7 @@ pub(super) fn advanced_page() -> (AdvancedRows, gtk::ScrolledWindow) {
         folders,
         shortcuts,
         prevent_lock,
+        keep_awake,
         reconnect,
         minutes,
     };
@@ -683,6 +692,7 @@ impl ConnectWindow {
             shortcuts,
             reconnect,
             prevent_lock,
+            keep_awake,
             shared_folders,
             stay_signed_in,
             // Read from the saved connection: see `saved_secret`.
@@ -707,6 +717,7 @@ impl ConnectWindow {
         self.advanced.camera.show(*camera, camera_device);
         self.advanced.folders.show(shared_folders);
         self.advanced.prevent_lock.set_active(*prevent_lock);
+        self.advanced.keep_awake.set_active(*keep_awake);
         self.advanced.shortcuts.set(*shortcuts);
         self.advanced.reconnect.set_active(reconnect.enabled);
         self.advanced
@@ -824,6 +835,7 @@ impl ConnectWindow {
                 minutes: minutes_from(self.advanced.minutes.value()),
             },
             prevent_lock: self.advanced.prevent_lock.is_active(),
+            keep_awake: self.advanced.keep_awake.is_active(),
             shared_folders: self.advanced.folders.read(),
             password_saved: self.secret_saved(Secret::Password),
             stay_signed_in: self.general.stay_signed_in.is_active(),
