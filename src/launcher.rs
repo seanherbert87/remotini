@@ -2,8 +2,8 @@
 //!
 //! The entry is opt-in: the connections page's menu adds and removes it ([`Launcher`]). While it is
 //! there, it follows the saved connections: each one is an action of the entry, which desktops show
-//! when the icon is right-clicked. The entry and its icon are user files named after the app id, so
-//! the desktop also finds the icon for Remotini's windows.
+//! when the icon is right-clicked. The entry is named after the app id, so the desktop also uses its
+//! icon for Remotini's windows.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -67,7 +67,7 @@ impl Launcher {
             path.display()
         );
         write_if_changed(&self.icon_path(), ICON)?;
-        write_if_changed(&path, &desktop_entry(exe, connections)?)
+        write_if_changed(&path, &desktop_entry(exe, &self.icon_path(), connections)?)
     }
 
     /// Brings the entry up to date with `connections` and the running program file, if it is
@@ -118,8 +118,14 @@ fn write_if_changed(path: &Path, contents: &str) -> anyhow::Result<()> {
     crate::storage::write_atomic(path, contents.as_bytes())
 }
 
-fn desktop_entry(exe: &Path, connections: &[Saved]) -> anyhow::Result<String> {
+/// The entry names the icon by its path. By name, a dock that is already running may not find it:
+/// COSMIC's lists the icon folders once, when it starts, and remembers the icons it didn't find.
+fn desktop_entry(exe: &Path, icon: &Path, connections: &[Saved]) -> anyhow::Result<String> {
     let exe = exec_path(exe)?;
+    let icon = icon
+        .to_str()
+        .filter(|icon| !icon.contains(char::is_control))
+        .map_or_else(|| APP_ID.to_owned(), escape);
     // (name, the argument that names it on the command line)
     let mut seen = HashSet::new();
     let actions: Vec<(&str, String)> = connections
@@ -139,7 +145,7 @@ fn desktop_entry(exe: &Path, connections: &[Saved]) -> anyhow::Result<String> {
          GenericName=Remote Desktop\n\
          Comment=Connect to remote computers over RDP\n\
          Exec={exe}\n\
-         Icon={APP_ID}\n\
+         Icon={icon}\n\
          Categories=Network;RemoteAccess;GTK;\n\
          Keywords=rdp;remote;desktop;windows;\n\
          StartupNotify=true\n\
@@ -159,10 +165,15 @@ fn desktop_entry(exe: &Path, connections: &[Saved]) -> anyhow::Result<String> {
              Name=Connect to {}\n\
              Exec={exe} --connect -- {argument}\n",
             index + 1,
-            name.replace('\\', "\\\\"),
+            escape(name),
         ));
     }
     Ok(entry)
+}
+
+/// The string escape of a desktop file's values, for text without control characters.
+fn escape(text: &str) -> String {
+    text.replace('\\', "\\\\")
 }
 
 /// Whether `remotini --connect NAME` opens the saved connection `name`: the command line takes a
@@ -261,10 +272,12 @@ mod tests {
     fn each_connection_is_an_action() {
         let entry = desktop_entry(
             Path::new("/opt/remotini"),
+            Path::new("/data/icon.svg"),
             &saved(&["Office PC", r"50% \ $5"]),
         )
         .unwrap();
         assert!(entry.contains("\nExec=\"/opt/remotini\"\n"));
+        assert!(entry.contains("\nIcon=/data/icon.svg\n"));
         assert!(entry.contains("\nActions=connect-1;connect-2;\n"));
         assert!(entry.contains(
             "\n[Desktop Action connect-1]\n\
@@ -282,21 +295,27 @@ Exec="/opt/remotini" --connect -- "50%% \\\\ \\$5"
     #[test]
     fn names_the_command_line_cannot_open_are_left_out() {
         let names = saved(&["home", "HOME", "work.rdp", "a\nExec=evil", " "]);
-        let entry = desktop_entry(Path::new("/r"), &names).unwrap();
+        let entry = desktop_entry(Path::new("/r"), Path::new("/i"), &names).unwrap();
         assert!(entry.contains("\nActions=connect-1;\n"));
         assert!(!entry.contains("evil") && !entry.contains("work.rdp"));
         assert!(
-            !desktop_entry(Path::new("/r"), &[])
+            !desktop_entry(Path::new("/r"), Path::new("/i"), &[])
                 .unwrap()
                 .contains("Action")
         );
     }
 
     #[test]
+    fn an_icon_path_the_entry_cannot_hold_falls_back_to_the_name() {
+        let entry = desktop_entry(Path::new("/r"), Path::new("/a\nb"), &[]).unwrap();
+        assert!(entry.contains(&format!("\nIcon={APP_ID}\n")));
+    }
+
+    #[test]
     fn the_actions_are_limited() {
         let names: Vec<String> = (0..30).map(|n| format!("pc{n}")).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let entry = desktop_entry(Path::new("/r"), &saved(&names)).unwrap();
+        let entry = desktop_entry(Path::new("/r"), Path::new("/i"), &saved(&names)).unwrap();
         assert_eq!(entry.matches("[Desktop Action").count(), MAX_ACTIONS);
     }
 
